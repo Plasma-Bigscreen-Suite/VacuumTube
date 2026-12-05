@@ -1,0 +1,72 @@
+# CI on every push and pull request. Releases are added once the TV updater's release format is
+# settled. Keep the job id `report`: the required status check is `report / CI passed`.
+#
+# This repository is a fork of shy1132/VacuumTube that merges upstream continuously. CI, lint
+# and the coverage gate cover the fork's own files only, the Bigscreen Bridge:
+#   src/bridge-{control,electron,protocol}.js, src/preload/modules/bigscreen-bridge.js,
+#   src/preload/util/bigscreen-*.js, scripts/build-bridge-asar.cjs (bigscreen/tooling/c8.json)
+# Upstream's files (the rest of src/, its tests in test/*.test.js, its package.json and
+# build-and-release.yml) are neither tested, linted nor measured here: they are upstream's to
+# test, and changing them would make every upstream merge conflict. The bridge's small hooks in
+# upstream files (src/index.js, h5vcc, volume-control, resolveCommandModifiers) are upstream
+# files too: the tests replace them with fakes, and they are not measured. The tools live in bigscreen/tooling, so the root package.json
+# and lock file stay upstream's and the Electron download is never needed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to the default branch share one group and never cancel each other, so releases are made
+# in order; pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    with:
+      install: npm ci --prefix bigscreen/tooling --ignore-scripts --no-audit --no-fund
+      lint: |
+        eslint: bigscreen/tooling/node_modules/.bin/eslint -c bigscreen/tooling/eslint.config.mjs src/bridge-*.js src/preload/modules/bigscreen-bridge.js src/preload/util/bigscreen-*.js scripts/build-bridge-asar.cjs test/unit test/component test/integration test/support
+        shellcheck: shellcheck flatpak/install-bridge.sh
+      # Each command writes JUnit XML into $CI_RESULTS_DIR and Cobertura into $CI_COVERAGE_DIR.
+      # bigscreen/tooling/c8.json lists the measured files, with `all` so untested ones count as 0%.
+      unit: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/unit/**/*.test.js'
+      component: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/component/**/*.test.js'
+      integration: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/integration/**/*.test.js'
+
+  report:
+    needs: [ci]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    with:
+      needs: ${{ toJSON(needs) }}
+      # The combined=100 gate is turned on together with the tests of scripts/build-bridge-asar.cjs,
+      # the one measured file that has none yet.
+
