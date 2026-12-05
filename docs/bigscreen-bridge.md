@@ -1,9 +1,9 @@
 # Bigscreen Bridge local control
 
-This checkout is the local `bigscreen-bridge` branch of
-[shreyasajj/VacuumTube](https://github.com/shreyasajj/VacuumTube), based on
-upstream revision `0c7df3a1e2411b430e416a0b8f3c872bb1f8fb4d`. The patch adds
-local control without changing Electron's existing per-profile instance lock.
+This is the Bigscreen Bridge of
+[Plasma-Bigscreen-Suite/VacuumTube](https://github.com/Plasma-Bigscreen-Suite/VacuumTube), a fork of
+[shy1132/VacuumTube](https://github.com/shy1132/VacuumTube) that merges upstream continuously. The
+patch adds local control without changing Electron's existing per-profile instance lock.
 
 ## Interface
 
@@ -93,8 +93,24 @@ Normal user-profile data remains in the same Flatpak application directory.
 
 ## Validation
 
-Run `npm test` for protocol, replay, frame trust, socket permissions/bounds,
-metadata matching, delayed navigation and controller tests. Companion TV scripts
+The fork's tests are in `test/unit` (protocol validation, the controller, metadata, navigation
+and player helpers), `test/component` (the controller on a real Unix socket in a temporary
+directory, the Electron main-process half and the preload runtime against fake Electron, IPC and
+page objects) and `test/integration` (a socket client, the main-process bridge and the preload
+runtime together over fake IPC). Nothing starts Electron or needs a display. Run them with the
+tools in `bigscreen/tooling`, which is kept apart from upstream's `package.json`:
+
+```sh
+npm ci --prefix bigscreen/tooling --ignore-scripts
+node --test 'test/unit/**/*.test.js' 'test/component/**/*.test.js' 'test/integration/**/*.test.js'
+```
+
+CI (`.github/workflows/ci.yml`) runs each level with c8 and lints with ESLint. Coverage is
+measured over the fork-owned files only (listed in `bigscreen/tooling/c8.json`): upstream's files
+are tested upstream, and changing them here would make every upstream merge conflict. Upstream's
+own tests (`test/*.test.js`) need upstream's dependencies and are not run by this CI.
+
+Companion TV scripts
 exercise the real Leanback page, existing instance reuse, metadata, video/playlist/
 search, playback, volume/mute, authenticated Wayland control and cold launch.
 The native smoke test uses a separate `--portable` test profile, then the bridge
