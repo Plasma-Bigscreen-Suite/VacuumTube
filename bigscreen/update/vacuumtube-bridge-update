@@ -1,0 +1,104 @@
+#!/bin/sh
+# Keeps the Bigscreen Bridge build of VacuumTube current, for one user, without sudo.
+# Installed by bigscreen/update/install.sh and run once a day by a systemd user timer; run it by
+# hand to update now.
+#
+# It rebuilds when the latest release of the fork changed or when Flathub updated VacuumTube:
+#   1. find the latest release (the releases/latest page redirects to its tag);
+#   2. download its overlay tarball and SHA256SUMS and check the tarball;
+#   3. rebuild app.asar from Flathub's installed VacuumTube with the release's src/, running the
+#      release's scripts/build-bridge-asar.cjs under that VacuumTube's own Electron;
+#   4. install it as the user build with the release's flatpak/install-bridge.sh, check that the
+#      installed archive is the one just built, and roll back to the previous build otherwise.
+# When Flathub's VacuumTube is another version than the release supports, it changes nothing,
+# says why and exits 0: the current build keeps working and the next day's run tries again.
+# A running VacuumTube is never restarted; a new build is used the next time it starts.
+#
+# Exit status: 0 up to date, updated or refused with a reason; 1 failed (systemd retries).
+set -eu
+
+APP=rocks.shy.VacuumTube
+REPO=${VACUUMTUBE_BRIDGE_REPO:-Plasma-Bigscreen-Suite/VacuumTube}
+RELEASES="https://github.com/$REPO/releases"
+# The folder flatpak/install-bridge.sh builds in; the build below needs it exposed to Flatpak.
+STAGE="$HOME/.cache/vacuumtube-bridge-build"
+WORK="$STAGE/update"
+STATE_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/vacuumtube-bridge"
+ASAR=/app/bin/vacuumtube/resources/app.asar
+
+say() { printf '%s\n' "$*"; }
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+for tool in flatpak curl tar sha256sum cmp; do
+    command -v "$tool" >/dev/null 2>&1 || fail "vacuumtube-bridge-update needs $tool."
+done
+
+if ! base=$(flatpak info --system --show-commit "$APP" 2>/dev/null) || [ -z "$base" ]; then
+    say "VacuumTube is not installed from Flathub for the whole system; nothing to update."
+    exit 0
+fi
+version=$(flatpak info --system "$APP" | sed -n 's/^ *Version: *//p' | head -n 1)
+
+page=$(curl -fsSL -o /dev/null -w '%{url_effective}' "$RELEASES/latest") || page=
+tag=${page##*/releases/tag/}
+case "$page" in
+    */releases/tag/v[0-9]*.[0-9]*.[0-9]*) ;;
+    *) fail "Cannot find the latest release of $REPO (got '$page'). Is this computer online?" ;;
+esac
+
+installed=$(flatpak info --user --show-commit "$APP" 2>/dev/null) || installed=
+want="$tag $base $installed"
+if [ -n "$installed" ] && [ "$(cat "$STATE_DIR/installed" 2>/dev/null)" = "$want" ]; then
+    say "VacuumTube $version with Bigscreen Bridge $tag is up to date."
+    exit 0
+fi
+if [ "$(cat "$STATE_DIR/refused" 2>/dev/null)" = "$tag $base" ]; then
+    say "Bigscreen Bridge $tag still does not support Flathub's VacuumTube $version; trying again tomorrow."
+    exit 0
+fi
+
+archive="vacuumtube-bridge-${tag#v}.tar.gz"
+rm -rf "$WORK"
+mkdir -p "$WORK/release" "$STATE_DIR"
+trap 'rm -rf "$WORK"' EXIT
+say "Building Bigscreen Bridge $tag for Flathub's VacuumTube $version."
+for file in "$archive" SHA256SUMS; do
+    curl -fsSL --retry 3 -o "$WORK/$file" "$RELEASES/download/$tag/$file" || fail "Cannot download release $tag of $REPO."
+done
+(cd "$WORK" && grep " \*\{0,1\}$archive\$" SHA256SUMS | sha256sum -c -) >/dev/null 2>&1 ||
+    fail "$archive does not match the release's SHA256SUMS; not installing it."
+tar -xzf "$WORK/$archive" -C "$WORK/release" --strip-components=1
+
+# The system installation's own Electron runs the build as Node, so the TV needs no Node.js and
+# the archive is read from exactly the VacuumTube that Flathub installed.
+status=0
+flatpak run --system --command=/app/bin/vacuumtube/vacuumtube --env=ELECTRON_RUN_AS_NODE=1 \
+    --filesystem="$WORK" "$APP" "$WORK/release/scripts/build-bridge-asar.cjs" "$ASAR" "$WORK/app.asar" ||
+    status=$?
+if [ "$status" -eq 3 ]; then
+    printf '%s %s\n' "$tag" "$base" > "$STATE_DIR/refused"
+    say "Bigscreen Bridge $tag does not support Flathub's VacuumTube $version; the current build stays. Trying again tomorrow."
+    exit 0
+fi
+[ "$status" -eq 0 ] || fail "Building Bigscreen Bridge $tag failed (status $status); nothing was changed."
+
+rollback() {
+    if [ -n "$installed" ]; then
+        flatpak update --user -y --noninteractive --commit="$installed" "$APP//stable" ||
+            say "Could not go back to the previous build $installed." >&2
+    else
+        # There was no bridge build before: Flathub's own VacuumTube runs again.
+        flatpak uninstall --user -y --noninteractive "$APP//stable" >/dev/null 2>&1 || true
+    fi
+    fail "$1"
+}
+
+sh "$WORK/release/flatpak/install-bridge.sh" "$WORK/app.asar" ||
+    rollback "Installing Bigscreen Bridge $tag failed; went back to the previous build."
+location=$(flatpak info --user --show-location "$APP" 2>/dev/null) || location=
+cmp -s "$location/files/bin/vacuumtube/resources/app.asar" "$WORK/app.asar" ||
+    rollback "The installed archive is not the one built for $tag; went back to the previous build."
+
+printf '%s %s %s\n' "$tag" "$base" "$(flatpak info --user --show-commit "$APP")" > "$STATE_DIR/installed"
+rm -f "$STATE_DIR/refused"
+say "Installed VacuumTube $version with Bigscreen Bridge $tag. It is used the next time VacuumTube starts."

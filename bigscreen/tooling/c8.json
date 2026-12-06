@@ -1,0 +1,15 @@
+{
+    "all": true,
+    "include": [
+        "src/bridge-control.js",
+        "src/bridge-electron.js",
+        "src/bridge-protocol.js",
+        "src/preload/modules/bigscreen-bridge.js",
+        "src/preload/util/bigscreen-metadata.js",
+        "src/preload/util/bigscreen-navigation.js",
+        "src/preload/util/bigscreen-player.js",
+        "src/preload/util/bigscreen-runtime.js",
+        "scripts/build-bridge-asar.cjs"
+    ],
+    "reporter": ["cobertura", "text"]
+}

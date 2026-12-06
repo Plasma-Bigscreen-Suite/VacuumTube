@@ -1,0 +1,145 @@
+# CI on every push and pull request; every push to main that passes CI is released as a Bigscreen
+# Bridge overlay. Keep the job id `report`: the required status check is `report / CI passed`.
+#
+# This repository is a fork of shy1132/VacuumTube that merges upstream continuously. CI, lint
+# and the combined=100 coverage gate cover the fork's own files only, the Bigscreen Bridge:
+#   src/bridge-{control,electron,protocol}.js, src/preload/modules/bigscreen-bridge.js,
+#   src/preload/util/bigscreen-*.js, scripts/build-bridge-asar.cjs (bigscreen/tooling/c8.json),
+#   with flatpak/install-bridge.sh and bigscreen/update/*.sh tested at the component level.
+# Upstream's files (the rest of src/, its tests in test/*.test.js, its package.json and
+# build-and-release.yml) are neither tested, linted nor measured here: they are upstream's to
+# test, and a gate over them would fail or need changes on every upstream merge. The bridge's
+# small hooks in upstream files (src/index.js, h5vcc, volume-control, resolveCommandModifiers)
+# are upstream files too: the tests replace them with fakes, and they are not measured. The
+# tools live in bigscreen/tooling, so the root package.json and lock file stay upstream's and
+# the Electron download is never needed.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Pushes to the default branch share one group and never cancel each other, so releases are made
+# in order; pull requests get a group per ref and cancel older runs.
+concurrency:
+  group: ${{ github.event_name == 'push' && 'release' || format('ci-{0}', github.ref) }}
+  cancel-in-progress: ${{ github.event_name != 'push' }}
+
+permissions: {}
+
+jobs:
+  ci:
+    permissions:
+      contents: read
+    uses: shreyasajj/ci/.github/workflows/node.yml@latest
+    with:
+      install: npm ci --prefix bigscreen/tooling --ignore-scripts --no-audit --no-fund
+      lint: |
+        eslint: bigscreen/tooling/node_modules/.bin/eslint -c bigscreen/tooling/eslint.config.mjs src/bridge-*.js src/preload/modules/bigscreen-bridge.js src/preload/util/bigscreen-*.js scripts/build-bridge-asar.cjs test/unit test/component test/integration test/support
+        shellcheck: shellcheck flatpak/install-bridge.sh bigscreen/update/install.sh bigscreen/update/make-release.sh bigscreen/update/vacuumtube-bridge-update
+      # Each command writes JUnit XML into $CI_RESULTS_DIR and Cobertura into $CI_COVERAGE_DIR.
+      # bigscreen/tooling/c8.json lists the measured files, with `all` so untested ones count as 0%.
+      unit: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/unit/**/*.test.js'
+      component: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/component/**/*.test.js'
+      integration: >-
+        bigscreen/tooling/node_modules/.bin/c8 --config bigscreen/tooling/c8.json
+        --reports-dir="$CI_COVERAGE_DIR" --temp-directory="$RUNNER_TEMP/c8-tmp"
+        node --test --test-reporter=spec --test-reporter-destination=stdout
+        --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
+        'test/integration/**/*.test.js'
+
+  report:
+    needs: [ci]
+    if: always()
+    permissions:
+      contents: read
+      actions: read
+    uses: shreyasajj/ci/.github/workflows/report.yml@latest
+    with:
+      needs: ${{ toJSON(needs) }}
+      gates: combined=100
+
+  # The shared next-version workflow continues from the highest vX.Y.Z tag reachable from the
+  # commit. This fork inherited upstream's tags (v1.0.0 to v2.1.0) and every upstream merge makes
+  # them reachable, so the overlay's releases start at v100.0.0 and this job drops the v0 to v99
+  # tags from its own clone (never from the repository) before computing the version. Upstream's
+  # tags and the fork's can then never collide, even when upstream's are fetched into the fork.
+  version:
+    needs: report
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      release: ${{ steps.next.outputs.release }}
+      version: ${{ steps.next.outputs.version }}
+      tag: ${{ steps.next.outputs.tag }}
+      notes: ${{ steps.next.outputs.notes }}
+    steps:
+      - name: Check out with full history and tags
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Ignore upstream's tags in this clone
+        run: |
+          { git tag -l | grep -E '^v([0-9]|[1-9][0-9])\.' || true; } | xargs -r git tag -d >/dev/null
+      - name: Next version
+        id: next
+        uses: shreyasajj/ci/actions/next-version@latest
+        with:
+          initial-version: "100.0.0"
+
+  # The release is the overlay the TV updater installs (bigscreen/update/make-release.sh). The
+  # version goes into the tag and the file names only: package.json keeps upstream's version,
+  # which says which VacuumTube the overlay is for.
+  build:
+    needs: version
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Set up Node.js
+        uses: shreyasajj/ci/actions/node-setup@latest
+        with:
+          install: npm ci --prefix bigscreen/tooling --ignore-scripts --no-audit --no-fund
+      - name: Build
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: sh bigscreen/update/make-release.sh "$VERSION" dist-release
+      - name: Upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-bridge
+          path: dist-release/*
+          if-no-files-found: error
+
+  publish:
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    uses: shreyasajj/ci/.github/workflows/publish.yml@latest
+    with:
+      version: ${{ needs.version.outputs.version }}
+      tag: ${{ needs.version.outputs.tag }}
+      notes: ${{ needs.version.outputs.notes }}

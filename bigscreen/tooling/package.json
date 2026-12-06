@@ -1,0 +1,21 @@
+{
+    "name": "vacuumtube-bigscreen-tooling",
+    "private": true,
+    "description": "Development tools for the fork-owned Bigscreen Bridge files. Kept apart from the root package.json so merges from upstream never conflict.",
+    "license": "MIT",
+    "dependencies": {
+        "@electron/asar": "4.3.4"
+    },
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "c8": "12.0.0",
+        "eslint": "10.16.0",
+        "globals": "17.15.0"
+    },
+    "overrides": {
+        "test-exclude": {
+            "glob": "15.0.0",
+            "minimatch": "11.0.10"
+        }
+    }
+}

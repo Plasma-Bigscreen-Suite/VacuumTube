@@ -1,9 +1,9 @@
 # Bigscreen Bridge local control
 
-This checkout is the local `bigscreen-bridge` branch of
-[shreyasajj/VacuumTube](https://github.com/shreyasajj/VacuumTube), based on
-upstream revision `0c7df3a1e2411b430e416a0b8f3c872bb1f8fb4d`. The patch adds
-local control without changing Electron's existing per-profile instance lock.
+This is the Bigscreen Bridge of
+[Plasma-Bigscreen-Suite/VacuumTube](https://github.com/Plasma-Bigscreen-Suite/VacuumTube), a fork of
+[shy1132/VacuumTube](https://github.com/shy1132/VacuumTube) that merges upstream continuously. The
+patch adds local control without changing Electron's existing per-profile instance lock.
 
 ## Interface
 
@@ -72,29 +72,121 @@ and casting actions; directly setting player volume would be overwritten by its
 `output_volume` is read from the player for verification. Levels are 0–1 with
 percent granularity. No next/previous/repeat/queue features are advertised.
 
-## Development installation
+## Installing on the TV
 
-Use the companion bridge repository's `scripts/deploy-vacuumtube.sh` with this
-checkout. It runs `scripts/build-bridge-asar.cjs` locally against the installed
-archive, checks that version/dependencies match, and keeps the installed Linux
-Electron binary and production dependencies. This adds no runtime dependencies.
-For a different version/dependency set, use a full Linux Electron build instead.
+The TV keeps Flathub's VacuumTube (`rocks.shy.VacuumTube`, system-wide) and runs a user-level
+build of it with the bridge: the same files and Electron, with `resources/app.asar` rebuilt from
+this fork's `src/`, `assets/` and `locale/`. Everything is per user; nothing needs sudo, and the
+app data stays in the same Flatpak application folder.
 
-The TV needs its existing VacuumTube Flatpak plus `org.freedesktop.Sdk//26.08`.
-`flatpak/install-bridge.sh` installs a user-level build from the local
-`bigscreen-vacuumtube` development repository. The system Flatpak remains intact.
-The original commit is recorded in `~/.cache/vacuumtube-bridge-build/base-commit`.
-No upstream release is published or automatically installed by this path.
+### Automatic updates
 
-Rollback to the system installation with `flatpak uninstall --user
-rocks.shy.VacuumTube` (without deleting app data), and disable `vacuumtube_control`
-in the bridge's private configuration if the restored build lacks the hook.
-Normal user-profile data remains in the same Flatpak application directory.
+```sh
+curl -fsSL https://raw.githubusercontent.com/Plasma-Bigscreen-Suite/VacuumTube/main/bigscreen/update/install.sh | sh
+```
+
+This installs `~/.local/bin/vacuumtube-bridge-update` (checked against the latest release's
+`SHA256SUMS`) and a systemd user timer that runs it once a day (04:45, or at the next start when the
+TV was off). The updater rebuilds whenever either side changes:
+
+- **a new release of this fork**: it follows `releases/latest`, downloads
+  `vacuumtube-bridge-<version>.tar.gz` and `SHA256SUMS`, and checks the tarball;
+- **a Flathub update of VacuumTube** (another commit of the system installation): it builds the
+  same release again on the new files.
+
+The build runs `scripts/build-bridge-asar.cjs` of the release under Flathub's own Electron
+(`ELECTRON_RUN_AS_NODE`), so the TV needs no Node.js. `flatpak/install-bridge.sh` then copies
+Flathub's files into `~/.cache/vacuumtube-bridge-build`, puts the new archive in, exports it to the
+local `bigscreen-vacuumtube` remote and installs it for the user, on the runtime that Flathub's
+VacuumTube uses. The updater checks that the installed archive is the one it built.
+
+It never leaves VacuumTube broken:
+
+- An overlay is made for one VacuumTube version: its `package.json` is upstream's, and the build
+  refuses (exit status 3) when Flathub has another version or other dependencies. The updater then
+  changes nothing, logs `does not support Flathub's VacuumTube <version>` and exits 0; the current
+  build keeps running and the next day's run tries again. This happens in the days between an
+  upstream release reaching the fork and reaching Flathub, in either order.
+- A failed download, checksum, build or install changes nothing or goes back to the previous user
+  build (or to Flathub's VacuumTube when there was none), and exits 1 so that systemd retries.
+- A running VacuumTube is not restarted: a new build is used the next time it starts.
+
+Run `~/.local/bin/vacuumtube-bridge-update` to update now; the log is
+`journalctl --user -u vacuumtube-bridge-update`. `sh install.sh --remove` (or the same
+`curl ... | sh -s -- --remove`) disables the timer, removes the updater and its state, and
+uninstalls the user build: Flathub's VacuumTube runs again with the same data. Disable
+`vacuumtube_control` in the bridge's private configuration if the restored build lacks the hook.
+
+### Development installation
+
+Use the companion bridge repository's `scripts/deploy-vacuumtube.sh` with this checkout. It runs
+`scripts/build-bridge-asar.cjs` against the installed archive and `flatpak/install-bridge.sh` with
+the result, the same steps as the updater but from a checkout. A checkout for another VacuumTube
+version than the installed one is refused; use a full Linux Electron build for that. The automatic
+updater replaces such a build with the latest release on its next run; remove it first
+(`install.sh --remove`) while developing.
+
+## Releases
+
+Every push to `main` that passes CI is released by the shared CI (`.github/workflows/ci.yml`)
+with the files of `bigscreen/update/make-release.sh`: `vacuumtube-bridge-<version>.tar.gz`,
+`vacuumtube-bridge-update`, `install.sh` and `SHA256SUMS`. The version follows the conventional
+commits since the last release.
+
+Releases start at `v100.0.0`. The fork inherited upstream's tags (`v1.0.0` to `v2.1.0`), and every
+upstream merge makes them part of `main`'s history, so continuing from the highest tag would give
+the fork releases such as `v2.2.0`, which are upstream's numbers. The release job ignores the `v0`
+to `v99` tags in its own clone (the tags in the repository are untouched), so the fork's tags
+cannot collide with upstream's. The overlay's version is in the tag and file names only;
+`package.json` keeps upstream's version, which is the VacuumTube version the overlay needs.
+
+Upstream's `build-and-release.yml` is unchanged. It runs on `release: created`, and releases made by
+the shared CI with `GITHUB_TOKEN` do not start other workflows, so it never runs here.
+
+## Merging upstream
+
+Merge `shy1132/VacuumTube` into `main` with a normal merge pull request. CI keeps passing on
+upstream's changes because it never looks at upstream's code:
+
+- Lint (ESLint, ShellCheck), tests and the coverage gate cover only the fork-owned files listed
+  below. Upstream's files are tested upstream; a gate over them would fail or need changes on
+  every merge.
+- The tools are in `bigscreen/tooling` with their own lock file, so upstream's `package.json`,
+  lock file and dependencies (including the Electron download) are not used. Dependabot updates
+  only `bigscreen/tooling` and the workflows and leaves `build-and-release.yml` alone.
+- Conflicts can only come from the bridge's small hooks in upstream files (`src/index.js`,
+  `h5vcc`, `volume-control`, `resolveCommandModifiers`); keep both sides there.
+
+After an upstream version bump the next release is refused on the TV until Flathub has the same
+version (see above); nothing needs to be done.
 
 ## Validation
 
-Run `npm test` for protocol, replay, frame trust, socket permissions/bounds,
-metadata matching, delayed navigation and controller tests. Companion TV scripts
+The fork's tests are in `test/unit` (protocol validation, the controller, metadata, navigation
+and player helpers), `test/component` (the controller on a real Unix socket in a temporary
+directory, the Electron main-process half and the preload runtime against fake Electron, IPC and
+page objects, `scripts/build-bridge-asar.cjs` on real archives, and the shell scripts with fake
+`flatpak`, `curl` and `systemctl` in a private HOME) and `test/integration` (a socket client, the
+main-process bridge and the preload runtime together over fake IPC; the release files of
+`make-release.sh` installed through `install.sh` and the updater, built with the real build
+script). Nothing starts Electron, needs a display or touches a real Flatpak installation. Run
+them with the tools in `bigscreen/tooling`, which is kept apart from upstream's `package.json`:
+
+```sh
+npm ci --prefix bigscreen/tooling --ignore-scripts
+node --test 'test/unit/**/*.test.js' 'test/component/**/*.test.js' 'test/integration/**/*.test.js'
+```
+
+CI runs each level with c8 and fails below 100% combined line coverage of the fork-owned
+JavaScript, listed in `bigscreen/tooling/c8.json`: `src/bridge-control.js`, `src/bridge-electron.js`,
+`src/bridge-protocol.js`, `src/preload/modules/bigscreen-bridge.js`,
+`src/preload/util/bigscreen-{metadata,navigation,player,runtime}.js` and
+`scripts/build-bridge-asar.cjs`. These are all the JavaScript files this fork added; none has
+coverage exclusions. The fork's shell scripts (`flatpak/install-bridge.sh`, `bigscreen/update/*`)
+are tested by behaviour and checked by ShellCheck. Upstream's own tests (`test/*.test.js`) need
+upstream's dependencies and are not run by this CI.
+
+Companion TV scripts
 exercise the real Leanback page, existing instance reuse, metadata, video/playlist/
 search, playback, volume/mute, authenticated Wayland control and cold launch.
 The native smoke test uses a separate `--portable` test profile, then the bridge
