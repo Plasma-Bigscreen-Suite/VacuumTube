@@ -36,7 +36,7 @@ jobs:
       install: npm ci --prefix bigscreen/tooling --ignore-scripts --no-audit --no-fund
       lint: |
         eslint: bigscreen/tooling/node_modules/.bin/eslint -c bigscreen/tooling/eslint.config.mjs src/bridge-*.js src/preload/modules/bigscreen-bridge.js src/preload/util/bigscreen-*.js scripts/build-bridge-asar.cjs test/unit test/component test/integration test/support
-        shellcheck: shellcheck flatpak/install-bridge.sh
+        shellcheck: shellcheck flatpak/install-bridge.sh bigscreen/update/install.sh bigscreen/update/vacuumtube-bridge-update
       # Each command writes JUnit XML into $CI_RESULTS_DIR and Cobertura into $CI_COVERAGE_DIR.
       # bigscreen/tooling/c8.json lists the measured files, with `all` so untested ones count as 0%.
       unit: >-
