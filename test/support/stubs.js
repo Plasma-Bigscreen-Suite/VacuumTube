@@ -90,6 +90,14 @@ function release(box, tag = 'v100.0.0', {sums, updater: updaterText} = {}) {
     return {tarball, updater, sums: sumsFile, name}
 }
 
+// Serves every file of `directory` (as bigscreen/update/make-release.sh writes them) as release `tag`.
+function serve(box, tag, directory) {
+    box.update((state) => {
+        state.latest = `${RELEASES}/tag/${tag}`
+        for (const name of fs.readdirSync(directory)) state.downloads[`${RELEASES}/download/${tag}/${name}`] = path.join(directory, name)
+    })
+}
+
 // ---- the fakes themselves ----
 
 function option(args, name) {
@@ -202,4 +210,4 @@ if (require.main === module) {
     process.exitCode = status
 }
 
-module.exports = {asar, sandbox, systemApp, release, sha256, APP, RELEASES, ASAR, REPO_ROOT, TOOLING_MODULES}
+module.exports = {asar, sandbox, systemApp, release, serve, sha256, APP, RELEASES, ASAR, REPO_ROOT, TOOLING_MODULES}
