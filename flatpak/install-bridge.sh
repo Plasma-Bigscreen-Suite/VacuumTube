@@ -6,9 +6,19 @@ app_id=rocks.shy.VacuumTube
 stage_root="$HOME/.cache/vacuumtube-bridge-build"
 remote=bigscreen-vacuumtube
 mkdir -p "$stage_root"
-if [ ! -f "$stage_root/app/metadata" ]; then
-    flatpak info --show-commit "$app_id" > "$stage_root/base-commit"
-    flatpak build-init --base="$app_id" --base-version=stable "$stage_root/app" "$app_id" org.freedesktop.Sdk org.freedesktop.Platform 26.08
+# Build on the system (Flathub) install: the user install is this build itself. When
+# Flathub updates the app, start again from the new files.
+base_commit=$(flatpak info --system --show-commit "$app_id")
+if [ ! -f "$stage_root/app/metadata" ] || [ "$(cat "$stage_root/base-commit" 2>/dev/null)" != "$base_commit" ]; then
+    rm -rf "$stage_root/app"
+    # The runtime Flathub's build uses, such as org.freedesktop.Platform/x86_64/26.08: it is
+    # installed, and it moves when Flathub moves VacuumTube to a newer runtime.
+    runtime=$(flatpak info --system --show-runtime "$app_id")
+    sdk=$(flatpak info --system --show-sdk "$app_id")
+    flatpak build-init "$stage_root/app" "$app_id" "${sdk%%/*}" "${runtime%%/*}" "${runtime##*/}"
+    cp -a "$(flatpak info --system --show-location "$app_id")/files/." "$stage_root/app/files/"
+    chmod -R u+w "$stage_root/app/files"
+    printf '%s\n' "$base_commit" > "$stage_root/base-commit"
 fi
 cp "$archive" "$stage_root/app/files/bin/vacuumtube/resources/app.asar"
 if ! grep -q '^command=startvacuumtube$' "$stage_root/app/metadata"; then
