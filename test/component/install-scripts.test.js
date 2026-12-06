@@ -23,7 +23,9 @@ test('install-bridge.sh builds on a copy of Flathub\'s files, exports it and ins
     assert.equal(result.status, 0, result.stderr)
     assert.equal(result.stdout, 'Installed the development build. Restart only the VacuumTube main process to load it.\n')
     const commands = box.calls('flatpak').map(([command]) => command)
-    assert.deepEqual(commands, ['info', 'build-init', 'info', 'build-finish', 'build-export', 'remotes', 'remote-add', 'install'])
+    assert.deepEqual(commands, ['info', 'info', 'info', 'build-init', 'info', 'build-finish', 'build-export', 'remotes', 'remote-add', 'install'])
+    assert.deepEqual(box.calls('flatpak').find(([command]) => command === 'build-init'),
+        ['build-init', path.join(stage, 'app'), APP, 'org.freedesktop.Sdk', 'org.freedesktop.Platform', '26.08'])
     assert.equal(fs.readFileSync(path.join(stage, 'base-commit'), 'utf8'), 'flathub-1\n')
     assert.equal(fs.readFileSync(path.join(stage, 'app', ASAR), 'utf8'), 'bridge archive')
     assert.equal(fs.readFileSync(path.join(stage, 'app/files/bin/vacuumtube/vacuumtube'), 'utf8'), 'electron')
@@ -45,6 +47,14 @@ test('install-bridge.sh reuses its build folder until Flathub updates VacuumTube
     assert.equal(fs.existsSync(path.join(stage, 'app/files/marker')), false)
     assert.equal(fs.readFileSync(path.join(stage, 'base-commit'), 'utf8'), 'flathub-2\n')
     assert.equal(box.calls('flatpak').filter(([command]) => command === 'build-init').length, 2)
+})
+
+test('install-bridge.sh builds on the runtime that Flathub\'s VacuumTube uses', (t) => {
+    const {box, archive} = bridgeBox(t)
+    systemApp(box, {commit: 'flathub-2', branch: '27.08'})
+    assert.equal(box.run(INSTALL_BRIDGE, [archive]).status, 0)
+    assert.deepEqual(box.calls('flatpak').find(([command]) => command === 'build-init').slice(2),
+        [APP, 'org.freedesktop.Sdk', 'org.freedesktop.Platform', '27.08'])
 })
 
 test('install-bridge.sh leaves a remote that points elsewhere alone', (t) => {

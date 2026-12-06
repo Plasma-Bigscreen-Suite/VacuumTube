@@ -50,12 +50,14 @@ function sha256(file) {
 }
 
 // Flathub's VacuumTube: a system installation whose app.asar holds `content`.
-function systemApp(box, {commit = 'flathub-1', version = '2.1.2', content = 'flathub archive'} = {}) {
+function systemApp(box, {commit = 'flathub-1', version = '2.1.2', content = 'flathub archive', branch = '26.08'} = {}) {
     const location = path.join(box.root, 'system', commit)
     fs.mkdirSync(path.dirname(path.join(location, ASAR)), {recursive: true})
     fs.writeFileSync(path.join(location, ASAR), content)
     fs.writeFileSync(path.join(location, 'files/bin/vacuumtube/vacuumtube'), 'electron', {mode: 0o555})
-    box.update((state) => { state.system = {commit, version, location} })
+    const runtime = `org.freedesktop.Platform/x86_64/${branch}`
+    const sdk = `org.freedesktop.Sdk/x86_64/${branch}`
+    box.update((state) => { state.system = {commit, version, location, runtime, sdk} })
     return location
 }
 
@@ -119,6 +121,8 @@ const fakes = {
             if (rest.includes('--show-commit')) console.log(app.commit)
             else if (rest.includes('--show-location')) console.log(app.location)
             else if (rest.includes('--show-origin')) console.log(app.origin)
+            else if (rest.includes('--show-runtime')) console.log(app.runtime)
+            else if (rest.includes('--show-sdk')) console.log(app.sdk)
             else console.log(`\nVacuumTube - Watch YouTube\n\n          ID: ${APP}\n     Version: ${app.version}\n      Commit: ${app.commit}`)
             return 0
         }
