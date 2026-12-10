@@ -60,10 +60,38 @@ jobs:
         --test-reporter=junit --test-reporter-destination="$CI_RESULTS_DIR/junit.xml"
         'test/integration/**/*.test.js'
 
+  # Decide once, on one Linux runner, whether a pull request touches the root packaging files,
+  # so that other pull requests do not wait for Windows and macOS runners only to skip.
+  packaging-changes:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      run: ${{ steps.changed.outputs.run }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check for packaging changes
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          if git diff --quiet "$BASE_SHA" HEAD -- package.json package-lock.json .github/workflows/ci.yml; then
+            echo 'run=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'run=true' >> "$GITHUB_OUTPUT"
+          fi
+
   # Fork tooling does not install the root packaging lock. Exercise its real tar consumers
   # before accepting a dependency change there, including Windows paths and macOS bundles.
   packaging-compatibility:
-    if: github.event_name == 'pull_request'
+    needs: packaging-changes
+    if: needs.packaging-changes.outputs.run == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     permissions:
@@ -81,35 +109,20 @@ jobs:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
           persist-credentials: false
-      - name: Check for packaging changes
-        id: changed
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          if git diff --quiet "$BASE_SHA" HEAD -- package.json package-lock.json .github/workflows/ci.yml; then
-            echo 'run=false' >> "$GITHUB_OUTPUT"
-          else
-            echo 'run=true' >> "$GITHUB_OUTPUT"
-          fi
       - name: Set up Node.js
-        if: steps.changed.outputs.run == 'true'
         uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '24'
       - name: Install root packaging dependencies
-        if: steps.changed.outputs.run == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Extract real Node headers through node-gyp
-        if: steps.changed.outputs.run == 'true'
         run: node node_modules/node-gyp/bin/node-gyp.js install --ensure --devdir="$RUNNER_TEMP/node-headers"
       - name: Build the unpacked application without publishing
-        if: steps.changed.outputs.run == 'true'
         run: npx --no-install electron-builder --dir --publish never -c.directories.output="$RUNNER_TEMP/packaging-smoke"
 
   report:
-    needs: [ci, packaging-compatibility]
+    needs: [ci, packaging-changes, packaging-compatibility]
     if: always()
     permissions:
       contents: read
