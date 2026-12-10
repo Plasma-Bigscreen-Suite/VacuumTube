@@ -154,8 +154,15 @@ upstream's changes because it never looks at upstream's code:
 - The tools are in `bigscreen/tooling` with their own lock file, so upstream's `package.json`,
   lock file and dependencies (including the Electron download) are not used. Dependabot updates
   only `bigscreen/tooling` and the workflows and leaves `build-and-release.yml` alone.
-- Conflicts can only come from the bridge's small hooks in upstream files (`src/index.js`,
+- Conflicts can come from the bridge's small hooks in upstream files (`src/index.js`,
   `h5vcc`, `volume-control`, `resolveCommandModifiers`); keep both sides there.
+- The root `package.json` carries an `overrides` block that upstream does not have: it moves the
+  packaging tools' `tar`, `node-gyp` and `minimatch` to patched versions that electron-builder 26
+  does not yet allow. Keep it when merging, take upstream's `package-lock.json` and regenerate it
+  with `npm install --package-lock-only --ignore-scripts`, then check `npm audit`. Drop an entry
+  once upstream's electron-builder depends on a patched version itself. The overlay is not
+  affected: it reuses Flathub's installed dependencies and compares only `version` and
+  `dependencies`.
 
 After an upstream version bump the next release is refused on the TV until Flathub has the same
 version (see above); nothing needs to be done.
