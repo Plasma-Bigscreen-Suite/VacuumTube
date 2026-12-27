@@ -90,8 +90,9 @@ answers. A new search request and leaving the search view clear the list.
 The list is read from the first response to the latest search request, after the response
 modifiers of the other modules (ads, DeArrow) ran; continuations are ignored. Entries are
 `tileRenderer` items of type `TILE_CONTENT_TYPE_VIDEO` with a valid video ID, in shelves and
-grids; channels, playlists, Shorts and ad slots are skipped. Titles and channels have no control
-characters and at most 200 characters; one that is not found is `""`. A response of another shape
+grids; channels, playlists, Shorts and ad slots are skipped. The query, titles and channels have
+no control characters, line separators or bidi controls and at most 200 characters; a title or
+channel that is not found is `""`. A response of another shape
 gives no list, and the page is not affected.
 
 ## Installing on the TV

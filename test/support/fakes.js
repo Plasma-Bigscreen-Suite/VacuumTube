@@ -111,7 +111,8 @@ function loadRenderer(t, {viaModule = false, xhrModifiers = null} = {}) {
     const saved = {location: globalThis.location, document: globalThis.document, window: globalThis.window}
     globalThis.location = {get hash() { return page.hash }, get href() { return page.href }}
     globalThis.document = {querySelector: (selector) => { page.selectors.push(selector); return page.player }}
-    globalThis.window = {addEventListener: (type, listener, options) => page.listeners.set(type, {listener, options})}
+    globalThis.window = {addEventListener: (type, listener, options) => page.listeners.set(type, {listener, options}),
+        removeEventListener: (type, listener) => { if (page.listeners.get(type)?.listener === listener) page.listeners.delete(type) }}
     delete require.cache[RUNTIME]
     delete require.cache[PRELOAD_MODULE]
     t.after(() => {

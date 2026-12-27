@@ -1,3 +1,4 @@
+const crypto = require('crypto')
 const {VIDEO_ID, MAX_RESULTS, plainText} = require('../../bridge-protocol')
 
 function text(value) {
@@ -56,6 +57,11 @@ function searchRequest(url, body) {
     }
 }
 
+// Tells request bodies apart without keeping them: they also hold private client data.
+function digest(body) {
+    return crypto.createHash('sha256').update(body).digest('hex')
+}
+
 // Observe only public title/ID fields from responses Leanback already requested.
 class MetadataCache {
     constructor() {
@@ -67,7 +73,7 @@ class MetadataCache {
     // Also gives up a response that is still on its way.
     clearResults() {
         this.results = []
-        this.awaitedQuery = null
+        this.awaitedRequest = null
     }
 
     remember(id, title) {
@@ -99,13 +105,15 @@ class MetadataCache {
         if (!request || request.continuation) return
         this.clearResults()
         if (request.query === undefined) return
-        this.searchQuery = this.awaitedQuery = request.query
+        this.searchQuery = request.query
+        this.awaitedRequest = digest(body)
     }
 
     // Takes the results from the first response to the latest search; true when there are any.
+    // The request body tells the responses apart: the same query can be sent with other filters.
     observeResponse(url, response, body) {
-        const request = searchRequest(url, body)
-        if (!request || request.continuation || request.query === undefined || request.query !== this.awaitedQuery) return false
+        if (!this.awaitedRequest || typeof body !== 'string' || !searchRequest(url, body)) return false
+        if (digest(body) !== this.awaitedRequest) return false
         this.clearResults()
         try {
             this.results = searchResults(JSON.parse(response))

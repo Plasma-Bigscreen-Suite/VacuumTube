@@ -19,8 +19,8 @@ class PageRequest extends EventTarget {
     get response() { return this.#text }
     open() { this.readyState = 1 }
     send(body) { this.sent = body }
-    answer(json) {
-        this.#text = JSON.stringify(json)
+    answer(text) {
+        this.#text = text
         this.readyState = 4
         this.status = 200
         this.dispatchEvent(new Event('load'))
@@ -54,7 +54,7 @@ function loadPage(t, config) {
 
 test('results are read after the ad, DeArrow and Shorts modifiers ran', async (t) => {
     t.mock.timers.enable({apis: ['setInterval']})
-    t.mock.method(console, 'error', () => {})
+    const errors = t.mock.method(console, 'error', () => {})
     const {renderer, order, XMLHttpRequest} = loadPage(t, {adblock: true, dearrow: true, hide_shorts: true})
     await Promise.resolve()
     assert.deepEqual(order, ['adblock', 'dearrow', 'hide-shorts', 'after start'])
@@ -67,27 +67,35 @@ test('results are read after the ad, DeArrow and Shorts modifiers ran', async (t
     assert.equal(xhr.sent, '{"query":"cats"}')
     const tile = videoTile(videoId(1), 'Original title', 'Channel')
     tile.tileRenderer.header = {tileHeaderRenderer: {thumbnail: {thumbnails: [{url: 'original'}]}}}
-    xhr.answer(searchResponse(shelf({adSlotRenderer: {}}, tile)))
+    xhr.answer(JSON.stringify(searchResponse(shelf({adSlotRenderer: {}}, tile))))
     await waitFor(() => shown, 'the response in the page')
     // The list has what the page got: the ad slot is gone and the title is DeArrow's.
     const items = shown.contents.sectionListRenderer.contents[0].shelfRenderer.content.horizontalListRenderer.items
     assert.deepEqual(items.map((item) => item.tileRenderer.metadata.tileMetadataRenderer.title.simpleText), ['Better title'])
     assert.deepEqual((await renderer.command({id: 'l', command: 'list_results'})).result,
         {query: 'cats', results: [{video_id: videoId(1), title: 'Better title', channel: 'Channel'}]})
+    // xhrModifiers reports a modifier that throws and carries on: none did.
+    assert.equal(errors.mock.callCount(), 0)
 })
 
-test('a response the observer cannot use reaches the page unchanged', async (t) => {
+test('the observer never rewrites a response, whether it can use it or not', async (t) => {
     t.mock.timers.enable({apis: ['setInterval']})
+    const errors = t.mock.method(console, 'error', () => {})
     const {renderer, XMLHttpRequest} = loadPage(t, {})
     await Promise.resolve()
     renderer.page.hash = '#/search'
-    const xhr = new XMLHttpRequest()
-    let shown = null
-    xhr.onload = () => { shown = xhr.responseText }
-    xhr.open('POST', '/youtubei/v1/search')
-    xhr.send('{"query":"cats"}')
-    xhr.answer({contents: {newRenderer: {}}})
-    await waitFor(() => shown, 'the response in the page')
-    assert.equal(shown, '{"contents":{"newRenderer":{}}}')
-    assert.equal(renderer.lastState().capabilities.includes('search_results'), false)
+    // Spacing that JSON.stringify would not write, so a parsed and rewritten response is noticed.
+    const usable = JSON.stringify(searchResponse(shelf(videoTile(videoId(1), 'One', 'Channel'))), null, 3) + '\n'
+    for (const [text, offered] of [['{ "contents" :  {"newRenderer": { } } }\n', false], ['not json', false], [usable, true]]) {
+        const xhr = new XMLHttpRequest()
+        let shown = null
+        xhr.onload = () => { shown = xhr.responseText }
+        xhr.open('POST', '/youtubei/v1/search')
+        xhr.send('{"query":"cats"}')
+        xhr.answer(text)
+        await waitFor(() => shown, 'the response in the page')
+        assert.equal(shown, text)
+        assert.equal(renderer.lastState().capabilities.includes('search_results'), offered)
+    }
+    assert.equal(errors.mock.callCount(), 0)
 })

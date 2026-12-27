@@ -257,3 +257,21 @@ test('search results are offered in the search view until it is left or searched
     assert.equal(offered(), false)
     assert.deepEqual(await list(), refused)
 })
+
+test('leaving the search view is noticed when the route changes, until the page is hidden', async (t) => {
+    t.mock.timers.enable({apis: ['setInterval']})
+    const renderer = loadRenderer(t)
+    renderer.start()
+    await Promise.resolve()
+    const go = (hash) => { renderer.page.hash = hash; renderer.page.listeners.get('hashchange').listener() }
+    go('#/search')
+    renderer.requestSearch({query: 'cats'})(searchResponse(shelf(videoTile(videoId(1), 'One', 'Channel'))))
+    assert.deepEqual(renderer.lastState().capabilities, ['search_results'])
+    // Away and back between two ticks: the list is gone.
+    go(`#/watch?v=${VIDEO}`)
+    assert.equal(renderer.lastState().view.kind, 'watch')
+    go('#/search')
+    assert.deepEqual(renderer.lastState().capabilities, [])
+    renderer.page.listeners.get('pagehide').listener()
+    assert.equal(renderer.page.listeners.has('hashchange'), false)
+})

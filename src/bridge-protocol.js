@@ -45,9 +45,10 @@ function navigationUrl(type, value) {
     return 'https://www.youtube.com/results?search_query=' + encodeURIComponent(value)
 }
 
-// Text from the page as one plain string. The cut may split a surrogate pair: drop the half.
+// Text from the page as one plain string, without control characters, line separators and bidi
+// controls. Lone surrogates go last: the cut may split a pair.
 function plainText(value) {
-    return typeof value === 'string' ? value.replace(/\p{Cc}/gu, '').slice(0, 200).replace(/\p{Cs}/gu, '') : ''
+    return typeof value === 'string' ? value.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, '').slice(0, 200).replace(/\p{Cs}/gu, '') : ''
 }
 
 // The answer to list_results, or null when there is nothing valid to offer.
@@ -56,7 +57,7 @@ function sanitizeResults(input) {
     const results = input.results.filter((item) => typeof item?.video_id === 'string' && VIDEO_ID.test(item.video_id))
         .slice(0, MAX_RESULTS)
         .map((item) => ({video_id: item.video_id, title: plainText(item.title), channel: plainText(item.channel)}))
-    return results.length ? {query: input.query, results} : null
+    return results.length ? {query: plainText(input.query), results} : null
 }
 
 function sanitizeState(input = {}) {

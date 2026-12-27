@@ -169,6 +169,33 @@ test('the walk is limited in depth and in the number of nodes', () => {
     assert.deepEqual(search(searchResponse(shelf(...filler, videoTile(videoId(1), 'Title', 'Channel')))).results, [])
 })
 
+test('a continuation is refused before the first response and does not replace the search', () => {
+    const cache = new MetadataCache()
+    const response = (id) => JSON.stringify(searchResponse(shelf(videoTile(videoId(id), 'Title', 'Channel'))))
+    const continuation = '{"query":"cats","continuation":"t"}'
+    cache.observeRequest(SEARCH, '{"query":"cats"}')
+    cache.observeRequest(SEARCH, continuation)
+    assert.equal(cache.observeResponse(SEARCH, response(2), continuation), false)
+    assert.deepEqual(cache.results, [])
+    assert.equal(cache.observeResponse(SEARCH, response(1), '{"query":"cats"}'), true)
+    assert.deepEqual(ids(cache), [videoId(1)])
+})
+
+test('a response belongs to its own request, not to any request with the same query', () => {
+    const cache = new MetadataCache()
+    const response = (id) => JSON.stringify(searchResponse(shelf(videoTile(videoId(id), 'Title', 'Channel'))))
+    const older = '{"query":"cats","params":"a"}'
+    const newer = '{"query":"cats","params":"b"}'
+    cache.observeRequest(SEARCH, older)
+    cache.observeRequest(SEARCH, '{"query":"dogs"}')
+    cache.observeRequest(SEARCH, newer)
+    assert.equal(cache.observeResponse(SEARCH, response(1), older), false)
+    assert.deepEqual(cache.results, [])
+    assert.equal(cache.observeResponse(SEARCH, response(2), newer), true)
+    assert.equal(cache.observeResponse(SEARCH, response(1), older), false)
+    assert.deepEqual(ids(cache), [videoId(2)])
+})
+
 test('only the first response of a search fills the list', () => {
     const cache = search(searchResponse(shelf(videoTile(videoId(1), 'First', 'Channel'))))
     const next = searchResponse(shelf(videoTile(videoId(2), 'Later', 'Channel')))

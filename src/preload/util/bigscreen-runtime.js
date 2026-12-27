@@ -119,7 +119,9 @@ function start() {
         }
     })
     const timer = setInterval(publish, 1000)
-    window.addEventListener('pagehide', () => { clearInterval(timer); ipcRenderer.send('bigscreen-gone') }, {once: true})
+    // Leaving the search view must be noticed even when it comes back before the next tick.
+    window.addEventListener('hashchange', publish)
+    window.addEventListener('pagehide', () => { clearInterval(timer); window.removeEventListener('hashchange', publish); ipcRenderer.send('bigscreen-gone') }, {once: true})
     publish()
 }
 

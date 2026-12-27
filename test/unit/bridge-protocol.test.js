@@ -177,6 +177,10 @@ test('a result list from the renderer is rebuilt from validated fields', () => {
     assert.deepEqual(sanitizeResults({query: 'cats', extra: 1, results: [{...entry, url: 'file:///private'}, null,
         {...entry, video_id: 'bad'}, {video_id: VIDEO, title: 7}, {...entry, title: 'a\nb' + 'c'.repeat(300)}]}),
     {query: 'cats', results: [entry, {video_id: VIDEO, title: '', channel: ''}, {...entry, title: 'ab' + 'c'.repeat(198)}]})
+    // Controls, line separators, bidi controls and lone surrogates are dropped from every text.
+    const dirty = 'a\n\u2028\u2029\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069\ud83db\udc00 \u{1f600}'
+    assert.deepEqual(sanitizeResults({query: dirty, results: [{video_id: VIDEO, title: dirty, channel: dirty}]}),
+        {query: 'ab \u{1f600}', results: [{video_id: VIDEO, title: 'ab \u{1f600}', channel: 'ab \u{1f600}'}]})
     assert.equal(sanitizeResults({query: 'cats', results: Array(20).fill(entry)}).results.length, 12)
     for (const input of [undefined, null, 'text', {}, {query: 'cats'}, {query: 'cats', results: {}}, {query: 'cats', results: []},
         {query: 'cats', results: [{...entry, video_id: 'bad'}]}, {query: 7, results: [entry]}, {query: 'x'.repeat(201), results: [entry]}]) {
