@@ -137,3 +137,22 @@ test('the replay cache keeps the newest 128 answers', async () => {
     await control.execute({id: 'focus-0', command: 'focus'})
     assert.equal(focused, 130)
 })
+
+test('list_results needs the search_results capability and does not wait for a player command', async () => {
+    const finish = {}
+    const control = makeControl({dispatch: (request) => new Promise((resolve) => { finish[request.id] = resolve })})
+    const unavailable = {code: 'unsupported', message: 'Search results are unavailable'}
+    assert.equal((await control.execute({id: 'list-0', command: 'list_results'})).error.code, 'not_ready')
+    control.publish(ready)
+    assert.deepEqual((await control.execute({id: 'list-1', command: 'list_results'})).error, unavailable)
+    control.publish({...ready, view: {kind: 'search', query: 'cats'}, capabilities: ['pause', 'search_results']})
+    const pause = control.execute({id: 'pause', command: 'pause'})
+    const list = control.execute({id: 'list-2', command: 'list_results'})
+    const result = {query: 'cats', results: [{video_id: VIDEO, title: 'Title', channel: ''}]}
+    finish['list-2'](result)
+    assert.deepEqual(await list, {id: 'list-2', ok: true, result})
+    finish.pause({delivery: 'player_called'})
+    assert.equal((await pause).ok, true)
+    control.publish({...ready, view: {kind: 'watch'}, capabilities: ['pause', 'search_results']})
+    assert.deepEqual((await control.execute({id: 'list-3', command: 'list_results'})).error, unavailable)
+})

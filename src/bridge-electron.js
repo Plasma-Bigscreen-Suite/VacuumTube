@@ -1,5 +1,5 @@
 const {BridgeControl, listen} = require('./bridge-control')
-const {ControlError, trustedFrame, sanitizeState} = require('./bridge-protocol')
+const {ControlError, trustedFrame, sanitizeState, sanitizeResults} = require('./bridge-protocol')
 
 function setup({electron, getWindow, runtime}) {
     let owner = null
@@ -20,7 +20,7 @@ function setup({electron, getWindow, runtime}) {
                 pending.delete(request.id)
                 reject(new ControlError('command_timeout', 'Leanback did not acknowledge the command'))
             }, 20000)
-            pending.set(request.id, {frame, resolve, reject, timer})
+            pending.set(request.id, {command: request.command, frame, resolve, reject, timer})
             try {
                 frame.send('bigscreen-command', request)
             } catch {
@@ -56,7 +56,11 @@ function setup({electron, getWindow, runtime}) {
         if (!item || event.senderFrame !== item.frame) return
         clearTimeout(item.timer)
         pending.delete(payload.id)
-        if (payload.ok === true && ['video_selected', 'playlist_selected', 'search_opened', 'player_called'].includes(payload.result?.delivery)) {
+        const listing = item.command === 'list_results'
+        const list = listing && payload.ok === true ? sanitizeResults(payload.result) : null
+        if (list) {
+            item.resolve(list)
+        } else if (!listing && payload.ok === true && ['video_selected', 'playlist_selected', 'search_opened', 'player_called'].includes(payload.result?.delivery)) {
             item.resolve({delivery: payload.result.delivery})
         } else {
             const code = ['unsupported', 'invalid_request', 'not_ready', 'navigation_failed'].includes(payload.error?.code) ? payload.error.code : 'command_failed'

@@ -48,6 +48,8 @@ class BridgeControl {
         if (!state.ready) throw new ControlError('not_ready', 'Leanback control is not ready')
         if (request.command === 'open') {
             if (!state.content_types.includes(request.content_type)) throw new ControlError('unsupported', 'Navigation type is unavailable')
+        } else if (request.command === 'list_results') {
+            if (!state.capabilities.includes('search_results')) throw new ControlError('unsupported', 'Search results are unavailable')
         } else if (!state.capabilities.includes(request.command)) {
             throw new ControlError('unsupported', 'Player command is unavailable')
         }
@@ -66,7 +68,7 @@ class BridgeControl {
                 if (previous.key !== key) throw new ControlError('invalid_request', 'Request ID reused with different data')
                 return await previous.response
             }
-            const mutating = !['get_state', 'focus'].includes(request.command)
+            const mutating = !['get_state', 'focus', 'list_results'].includes(request.command)
             if (mutating && [...this.pending.values()].some((item) => item.mutating)) throw new ControlError('busy', 'Another player command is in progress')
             if (this.pending.size >= 16) throw new ControlError('busy', 'Too many pending commands')
             const response = this.run(request).then((result) => ({id, ok: true, result}))

@@ -1,7 +1,7 @@
 // The renderer half, loaded in plain Node with a fake ipcRenderer, page and Leanback player.
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const {VIDEO, PLAYLIST, loadRenderer, makePlayer} = require('../support/fakes')
+const {VIDEO, PLAYLIST, videoId, videoTile, shelf, searchResponse, loadRenderer, makePlayer} = require('../support/fakes')
 
 function makeVolume() {
     return {level: 0.4, muted: false, calls: [], snapshot() { return {level: this.level, muted: this.muted} },
@@ -219,4 +219,41 @@ test('navigation that Leanback never shows fails after 18 seconds', async (t) =>
     }
     assert.deepEqual(answer, {id: 'o1', ok: false, error: {code: 'navigation_failed', message: 'Leanback command could not be delivered'}})
     assert.equal(deliveries, 6)
+})
+
+test('search results are offered in the search view until it is left or searched again', async (t) => {
+    t.mock.timers.enable({apis: ['setInterval']})
+    const renderer = loadRenderer(t)
+    const offered = () => renderer.lastState().capabilities.includes('search_results')
+    const list = () => renderer.command({id: 'l', command: 'list_results'})
+    const response = searchResponse(shelf(videoTile(videoId(1), 'One', 'Channel A'), videoTile(videoId(2), 'Two', 'Channel B')))
+    const refused = {id: 'l', ok: false, error: {code: 'unsupported', message: 'Leanback command could not be delivered'}}
+    renderer.start()
+    await Promise.resolve()
+    // The request may be sent before the route changes.
+    const answer = renderer.requestSearch({query: 'cats'})
+    t.mock.timers.tick(1000)
+    renderer.page.hash = '#/search'
+    t.mock.timers.tick(1000)
+    assert.equal(offered(), false)
+    assert.deepEqual(await list(), refused)
+    answer(response)
+    assert.equal(offered(), true) // without waiting for the next tick
+    assert.deepEqual(await list(), {id: 'l', ok: true, result: {query: 'cats', results: [
+        {video_id: videoId(1), title: 'One', channel: 'Channel A'}, {video_id: videoId(2), title: 'Two', channel: 'Channel B'}]}})
+    // Another search.
+    const second = renderer.requestSearch({query: 'dogs'})
+    t.mock.timers.tick(1000)
+    assert.equal(offered(), false)
+    second(response)
+    assert.equal((await list()).result.query, 'dogs')
+    // Leaving: refused at once, and gone for good when the search view comes back.
+    renderer.page.hash = `#/watch?v=${VIDEO}`
+    assert.deepEqual(await list(), refused)
+    t.mock.timers.tick(1000)
+    assert.equal(offered(), false)
+    renderer.page.hash = '#/search'
+    t.mock.timers.tick(1000)
+    assert.equal(offered(), false)
+    assert.deepEqual(await list(), refused)
 })

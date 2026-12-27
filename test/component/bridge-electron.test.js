@@ -110,6 +110,25 @@ test('every delivery the renderer may report is passed on', async (t) => {
     }
 })
 
+test('a result list is validated, and only list_results may answer with one', async (t) => {
+    const bridge = await start(t)
+    bridge.emit('bigscreen-state', {...READY, view: {kind: 'search', query: 'cats'}, capabilities: ['pause', 'search_results']})
+    const result = {query: 'cats', results: [{video_id: VIDEO, title: 'Title', channel: 'Channel'}]}
+    const answers = [
+        ['list_results', {...result, extra: 'dropped'}, result],
+        ['list_results', {delivery: 'player_called'}, null],
+        ['list_results', {query: 'cats', results: [{video_id: 'bad'}]}, null],
+        ['pause', result, null]
+    ]
+    for (const [index, [command, payload, expected]] of answers.entries()) {
+        const id = `list-${index}`
+        const {answer} = await bridge.dispatch({id, command})
+        bridge.emit('bigscreen-complete', {id, ok: true, result: payload})
+        if (expected) assert.deepEqual(await answer, {id, ok: true, result: expected})
+        else assert.equal((await answer).error.code, 'command_failed')
+    }
+})
+
 test('a command the renderer never acknowledges times out after 20 seconds', async (t) => {
     const bridge = await start(t)
     bridge.emit('bigscreen-state', READY)

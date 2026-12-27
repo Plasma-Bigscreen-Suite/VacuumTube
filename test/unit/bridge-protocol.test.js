@@ -1,6 +1,6 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const {validate, navigationUrl, sanitizeState, trustedFrame, ControlError, VIDEO_ID} = require('../../src/bridge-protocol')
+const {validate, navigationUrl, sanitizeState, sanitizeResults, trustedFrame, ControlError, VIDEO_ID} = require('../../src/bridge-protocol')
 
 const VIDEO = 'M7lc1UVf-VE'
 const PLAYLIST = 'PLBCF2DAC6FFB574DE'
@@ -153,4 +153,33 @@ test('renderer state is accepted only from the current window and HTTPS Leanback
         assert.equal(trustedFrame({...event, senderFrame: {url}}, win), false)
     }
     assert.equal(trustedFrame({...event, senderFrame: null}, win), false)
+})
+
+test('list_results takes no arguments', () => {
+    assert.equal(codeOf({id: 'a', command: 'list_results'}), null)
+    for (const extra of [{query: 'cats'}, {limit: 3}, {content_id: VIDEO}, {position: 1}]) {
+        assert.equal(codeOf({id: 'a', command: 'list_results', ...extra}), 'invalid_request')
+    }
+})
+
+test('search results are advertised only in the search view', () => {
+    const capabilities = ['search_results']
+    assert.deepEqual(sanitizeState({capabilities, view: {kind: 'search', query: 'cats'}}).capabilities, ['search_results'])
+    assert.deepEqual(sanitizeState({capabilities: [], view: {kind: 'search', query: 'cats'}}).capabilities, [])
+    for (const kind of ['watch', 'home', 'playlist', 'settings']) {
+        assert.deepEqual(sanitizeState({capabilities, view: {kind}}).capabilities, [])
+    }
+    assert.deepEqual(sanitizeState({capabilities}).capabilities, [])
+})
+
+test('a result list from the renderer is rebuilt from validated fields', () => {
+    const entry = {video_id: VIDEO, title: 'Title', channel: 'Channel'}
+    assert.deepEqual(sanitizeResults({query: 'cats', extra: 1, results: [{...entry, url: 'file:///private'}, null,
+        {...entry, video_id: 'bad'}, {video_id: VIDEO, title: 7}, {...entry, title: 'a\nb' + 'c'.repeat(300)}]}),
+    {query: 'cats', results: [entry, {video_id: VIDEO, title: '', channel: ''}, {...entry, title: 'ab' + 'c'.repeat(198)}]})
+    assert.equal(sanitizeResults({query: 'cats', results: Array(20).fill(entry)}).results.length, 12)
+    for (const input of [undefined, null, 'text', {}, {query: 'cats'}, {query: 'cats', results: {}}, {query: 'cats', results: []},
+        {query: 'cats', results: [{...entry, video_id: 'bad'}]}, {query: 7, results: [entry]}, {query: 'x'.repeat(201), results: [entry]}]) {
+        assert.equal(sanitizeResults(input), null)
+    }
 })

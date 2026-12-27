@@ -32,6 +32,7 @@ remain available. Connections, pending commands and idle times are bounded.
 {"id":"level-1","command":"volume_set","volume_level":0.25}
 {"id":"mute-1","command":"volume_mute","muted":true}
 {"id":"stop-1","command":"stop"}
+{"id":"results-1","command":"list_results"}
 ```
 
 Video IDs have exactly 11 URL-safe characters; playlist IDs have 10–128. Search
@@ -71,6 +72,27 @@ and casting actions; directly setting player volume would be overwritten by its
 100 ms loop. `volume` is the configured level, `muted` is separate, and
 `output_volume` is read from the player for verification. Levels are 0–1 with
 percent granularity. No next/previous/repeat/queue features are advertised.
+
+### Search results
+
+`list_results` takes no arguments and answers with the videos of the search on screen, at most 12,
+in the order of YouTube's response:
+
+```json
+{"id":"results-1","ok":true,"result":{"query":"KDE Bigscreen","results":[{"video_id":"M7lc1UVf-VE","title":"Title","channel":"Channel"}]}}
+```
+
+It is available while `capabilities` contains `search_results`: the view is `search` and the list
+is not empty. Otherwise it answers `unsupported`. The list appears when the search response
+arrives, which can be after `search_opened`. `query` is the query of the search request the list
+answers. A new search request and leaving the search view clear the list.
+
+The list is read from the first response to the latest search request, after the response
+modifiers of the other modules (ads, DeArrow) ran; continuations are ignored. Entries are
+`tileRenderer` items of type `TILE_CONTENT_TYPE_VIDEO` with a valid video ID, in shelves and
+grids; channels, playlists, Shorts and ad slots are skipped. Titles and channels have no control
+characters and at most 200 characters; one that is not found is `""`. A response of another shape
+gives no list, and the page is not affected.
 
 ## Installing on the TV
 
@@ -155,7 +177,7 @@ upstream's changes because it never looks at upstream's code:
   lock file and dependencies (including the Electron download) are not used. Dependabot updates
   only `bigscreen/tooling` and the workflows and leaves `build-and-release.yml` alone.
 - Conflicts can come from the bridge's small hooks in upstream files (`src/index.js`,
-  `h5vcc`, `volume-control`, `resolveCommandModifiers`); keep both sides there.
+  `xhrModifiers`, `h5vcc`, `volume-control`, `resolveCommandModifiers`); keep both sides there.
 - The root `package.json` carries an `overrides` block that upstream does not have: it moves the
   packaging tools' `tar`, `node-gyp` and `minimatch` to patched versions that electron-builder 26
   does not yet allow. Keep it when merging, take upstream's `package-lock.json` and regenerate it
