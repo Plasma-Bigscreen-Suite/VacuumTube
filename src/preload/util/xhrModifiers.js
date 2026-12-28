@@ -21,6 +21,7 @@ function XMLHttpRequest() {
 
     //per request, reset when the object is reused with open()
     let url = null;
+    let sentBody = null; //the body as it was sent, so a response modifier can tell which request it answers
     let modification = null; //promise of the response being modified
     let modifiedText = null;
     let request = 0; //increases with every open() so a modification still running from the previous request can't affect the next one
@@ -28,6 +29,7 @@ function XMLHttpRequest() {
     function modifyResponse() {
         if (!modification) {
             let current = request;
+            let body = sentBody;
             modification = (async () => {
                 if (xhr.responseType !== '' && xhr.responseType !== 'text') return;
                 if (xhr.status === 0) return; //aborted or failed, nothing to modify
@@ -36,7 +38,7 @@ function XMLHttpRequest() {
 
                 for (let modifier of responseModifiers) {
                     try {
-                        let modified = await modifier(url, text)
+                        let modified = await modifier(url, text, body)
                         if (modified === undefined) continue;
 
                         text = modified;
@@ -121,6 +123,7 @@ function XMLHttpRequest() {
 
     xhr.open = function (method, requestUrl) {
         url = String(requestUrl)
+        sentBody = null;
         modification = null;
         modifiedText = null;
         request++;
@@ -136,6 +139,8 @@ function XMLHttpRequest() {
                 console.error('an xhr request modifier failed', err)
             }
         }
+
+        sentBody = body;
 
         if (!blocked) return originalSend.call(this, body); //synchronous like the real one, so errors are thrown to the caller
 

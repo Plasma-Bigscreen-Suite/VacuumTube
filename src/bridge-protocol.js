@@ -1,9 +1,10 @@
 // Fixed-schema local commands. Never accept renderer code, filesystem paths or URLs.
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/
 const PLAYLIST_ID = /^[A-Za-z0-9_-]{10,128}$/
-const COMMANDS = ['get_state', 'focus', 'open', 'play', 'pause', 'stop', 'seek', 'volume_set', 'volume_mute']
+const COMMANDS = ['get_state', 'focus', 'open', 'play', 'pause', 'stop', 'seek', 'volume_set', 'volume_mute', 'list_results']
 const PLAYER_COMMANDS = ['play', 'pause', 'stop', 'seek', 'volume_set', 'volume_mute']
 const CONTENT_TYPES = ['video', 'playlist', 'search']
+const MAX_RESULTS = 12
 
 class ControlError extends Error {
     constructor(code, message) {
@@ -44,6 +45,21 @@ function navigationUrl(type, value) {
     return 'https://www.youtube.com/results?search_query=' + encodeURIComponent(value)
 }
 
+// Text from the page as one plain string, without control characters, line separators and bidi
+// controls. Lone surrogates go last: the cut may split a pair.
+function plainText(value) {
+    return typeof value === 'string' ? value.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, '').slice(0, 200).replace(/\p{Cs}/gu, '') : ''
+}
+
+// The answer to list_results, or null when there is nothing valid to offer.
+function sanitizeResults(input) {
+    if (typeof input?.query !== 'string' || input.query.length > 200 || !Array.isArray(input.results)) return null
+    const results = input.results.filter((item) => typeof item?.video_id === 'string' && VIDEO_ID.test(item.video_id))
+        .slice(0, MAX_RESULTS)
+        .map((item) => ({video_id: item.video_id, title: plainText(item.title), channel: plainText(item.channel)}))
+    return results.length ? {query: plainText(input.query), results} : null
+}
+
 function sanitizeState(input = {}) {
     if (!input || typeof input !== 'object' || Array.isArray(input)) input = {}
     const contentTypes = Array.isArray(input.content_types) ? input.content_types : []
@@ -78,6 +94,7 @@ function sanitizeState(input = {}) {
         if (command === 'volume_mute') return state.media.volume !== undefined && state.media.muted !== undefined
         return !!state.media.video_id && (command !== 'seek' || state.media.duration > 0)
     })
+    if (state.view?.kind === 'search' && capabilities.includes('search_results')) state.capabilities.push('search_results')
     return state
 }
 
@@ -91,4 +108,4 @@ function trustedFrame(event, win) {
     }
 }
 
-module.exports = {ControlError, validate, navigationUrl, sanitizeState, trustedFrame, VIDEO_ID}
+module.exports = {ControlError, validate, navigationUrl, sanitizeState, sanitizeResults, plainText, trustedFrame, VIDEO_ID, MAX_RESULTS}

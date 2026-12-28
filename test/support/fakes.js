@@ -12,6 +12,19 @@ const PRELOAD_MODULE = path.resolve(__dirname, '../../src/preload/modules/bigscr
 const VIDEO = 'M7lc1UVf-VE'
 const PLAYLIST = 'PLBCF2DAC6FFB574DE'
 
+// Search responses in the shape the ad and title modifiers of src/preload/modules rely on:
+// contents.sectionListRenderer.contents[].shelfRenderer.content.horizontalListRenderer.items[].
+const videoId = (index) => `video-${String(index).padStart(5, '0')}`
+
+function videoTile(id, title, channel, extra = {}) {
+    return {tileRenderer: {contentType: 'TILE_CONTENT_TYPE_VIDEO', contentId: id,
+        metadata: {tileMetadataRenderer: {title: {simpleText: title},
+            lines: [{lineRenderer: {items: [{lineItemRenderer: {text: {runs: [{text: channel}]}}}]}}]}}, ...extra}}
+}
+
+const shelf = (...items) => ({shelfRenderer: {content: {horizontalListRenderer: {items}}}})
+const searchResponse = (...sections) => ({contents: {sectionListRenderer: {contents: sections}}})
+
 // A private runtime directory with a short path: Unix socket paths are limited to about 100 bytes.
 function runtimeDir(t) {
     const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'vt-'))
@@ -75,15 +88,16 @@ function makePlayer(overrides = {}) {
 
 // Loads the preload runtime in plain Node: `electron`, the page globals and the upstream
 // modules it hooks into are replaced by fakes for the duration of the test.
-function loadRenderer(t, {viaModule = false} = {}) {
+function loadRenderer(t, {viaModule = false, xhrModifiers = null} = {}) {
     const ipcRenderer = Object.assign(new EventEmitter(), {sent: [], send(channel, payload) { this.sent.push([channel, payload]); this.emit('sent:' + channel, payload) }})
     const page = {hash: '#/', href: 'https://www.youtube.com/tv', player: null, listeners: new Map(), selectors: []}
     const resolver = {available: true, commands: []}
-    const upstream = {jsonModifiers: [], requestModifiers: []}
+    const upstream = {jsonModifiers: [], requestModifiers: [], responseModifiers: []}
     const fakes = {
         electron: {ipcRenderer},
         './jsonModifiers': {addModifier: (modifier) => upstream.jsonModifiers.push(modifier)},
-        './xhrModifiers': {addRequestModifier: (modifier) => upstream.requestModifiers.push(modifier)},
+        './xhrModifiers': xhrModifiers || {addRequestModifier: (modifier) => upstream.requestModifiers.push(modifier),
+            addResponseModifier: (modifier) => upstream.responseModifiers.push(modifier)},
         './resolveCommandModifiers': {
             canResolveCommand: () => resolver.available,
             tryResolveCommand: (command) => { if (!resolver.available) return false; resolver.commands.push(command); return true }
@@ -95,9 +109,10 @@ function loadRenderer(t, {viaModule = false} = {}) {
         return load.call(this, request, parent, ...rest)
     }
     const saved = {location: globalThis.location, document: globalThis.document, window: globalThis.window}
-    globalThis.location = {get hash() { return page.hash }, get href() { return page.href }}
+    globalThis.location = {get hash() { return page.hash }, get href() { return page.href }, get origin() { return new URL(page.href).origin }}
     globalThis.document = {querySelector: (selector) => { page.selectors.push(selector); return page.player }}
-    globalThis.window = {addEventListener: (type, listener, options) => page.listeners.set(type, {listener, options})}
+    globalThis.window = {addEventListener: (type, listener, options) => page.listeners.set(type, {listener, options}),
+        removeEventListener: (type, listener) => { if (page.listeners.get(type)?.listener === listener) page.listeners.delete(type) }}
     delete require.cache[RUNTIME]
     delete require.cache[PRELOAD_MODULE]
     t.after(() => {
@@ -118,8 +133,14 @@ function loadRenderer(t, {viaModule = false} = {}) {
         ipcRenderer.once('sent:bigscreen-complete', resolve)
         ipcRenderer.emit('bigscreen-command', {}, request)
     })
-    return {runtime, start, ipcRenderer, page, resolver, upstream, states, completions, command,
+    // A search as the page performs it: the request, then its response through the modifiers.
+    const requestSearch = (body, url = '/youtubei/v1/search') => {
+        const sent = JSON.stringify(body)
+        for (const modifier of upstream.requestModifiers) modifier(url, sent)
+        return (response) => { for (const modifier of upstream.responseModifiers) modifier(url, JSON.stringify(response), sent) }
+    }
+    return {runtime, start, ipcRenderer, page, resolver, upstream, states, completions, command, requestSearch,
         lastState: () => states().at(-1)}
 }
 
-module.exports = {VIDEO, PLAYLIST, runtimeDir, socketPath, exchange, exchangeRaw, waitFor, makeMain, makePlayer, loadRenderer}
+module.exports = {VIDEO, PLAYLIST, videoId, videoTile, shelf, searchResponse, runtimeDir, socketPath, exchange, exchangeRaw, waitFor, makeMain, makePlayer, loadRenderer}

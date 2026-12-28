@@ -4,7 +4,7 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const fs = require('node:fs')
 const {setup} = require('../../src/bridge-electron')
-const {VIDEO, PLAYLIST, runtimeDir, socketPath, exchange, waitFor, makeMain, makePlayer, loadRenderer} = require('../support/fakes')
+const {VIDEO, PLAYLIST, videoId, videoTile, shelf, searchResponse, runtimeDir, socketPath, exchange, waitFor, makeMain, makePlayer, loadRenderer} = require('../support/fakes')
 
 async function startApp(t) {
     const platform = Object.getOwnPropertyDescriptor(process, 'platform')
@@ -107,4 +107,22 @@ test('focus reaches the window without the renderer', async (t) => {
     const app = await startApp(t)
     assert.deepEqual((await app.send({command: 'focus'})).result, {delivery: 'focus_requested'})
     assert.deepEqual(app.main.win.calls, ['show', 'focus'])
+})
+
+test('a client lists the results of a search and opens the second one', async (t) => {
+    const app = await startApp(t)
+    app.renderer.start()
+    app.renderer.runtime.setNavigation((url) => { app.renderer.page.hash = '#/watch?v=' + new URL(url).searchParams.get('v'); return true })
+    app.renderer.page.hash = '#/search'
+    await Promise.resolve() // the preload lets requests through once every module has started
+    app.renderer.requestSearch({query: 'cats'})(searchResponse(shelf(
+        videoTile(videoId(1), 'One', 'Channel A'), videoTile(videoId(2), 'Two', 'Channel B'))))
+    assert.deepEqual((await app.state()).capabilities, ['search_results'])
+    const {query, results} = (await app.send({command: 'list_results'})).result
+    assert.equal(query, 'cats')
+    assert.deepEqual(results[1], {video_id: videoId(2), title: 'Two', channel: 'Channel B'})
+    assert.equal((await app.send({command: 'list_results', limit: 1})).error.code, 'invalid_request')
+    assert.deepEqual((await app.send({command: 'open', content_type: 'video', content_id: results[1].video_id})).result, {delivery: 'video_selected'})
+    assert.deepEqual((await app.state()).capabilities, [])
+    assert.equal((await app.send({command: 'list_results'})).error.code, 'unsupported')
 })

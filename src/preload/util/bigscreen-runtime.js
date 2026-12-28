@@ -9,6 +9,7 @@ const {confirmNavigation} = require('./bigscreen-navigation')
 let volumeController = null
 let navigate = null
 let started = false
+let searching = false
 
 function setVolumeController(controller) {
     volumeController = controller
@@ -27,6 +28,21 @@ function view() {
         playlist_id: route.searchParams.get('list'), video_id: route.searchParams.get('v')}
 }
 
+// The view, forgetting the search results once it is no longer the search they belong to.
+function currentView() {
+    const current = view()
+    if (searching && current.kind !== 'search') metadata.clearResults()
+    searching = current.kind === 'search'
+    return current
+}
+
+function listResults() {
+    if (currentView().kind !== 'search' || !metadata.results.length) {
+        throw Object.assign(new Error('Search results are unavailable'), {code: 'unsupported'})
+    }
+    return {query: metadata.searchQuery, results: metadata.results}
+}
+
 function contentTypes() {
     if (!navigate) return []
     return resolveCommands.canResolveCommand() ? ['video', 'playlist', 'search'] : ['video', 'playlist']
@@ -34,6 +50,7 @@ function contentTypes() {
 
 function publish() {
     try {
+        const current = currentView()
         const player = document.querySelector('.html5-video-player')
         const state = playerControl.snapshot(player)
         if (volumeController) {
@@ -45,7 +62,8 @@ function publish() {
             if (Number.isFinite(output)) state.media.output_volume = output / 100
         }
         if (state.media.video_id && !state.media.title) state.media.title = metadata.get(state.media.video_id)
-        ipcRenderer.send('bigscreen-state', {...state, view: view(), ready: !!navigate,
+        if (current.kind === 'search' && metadata.results.length) state.capabilities.push('search_results')
+        ipcRenderer.send('bigscreen-state', {...state, view: current, ready: !!navigate,
             content_types: contentTypes()})
     } catch {
         ipcRenderer.send('bigscreen-state', {ready: !!navigate, content_types: contentTypes()})
@@ -68,7 +86,14 @@ function start() {
     if (started) return
     started = true
     require('./jsonModifiers').addModifier((json) => { metadata.observe(json); return json })
-    require('./xhrModifiers').addRequestModifier((url, body) => { metadata.observeRequest(url, body); return body })
+    const xhrModifiers = require('./xhrModifiers')
+    xhrModifiers.addRequestModifier((url, body) => { metadata.observeRequest(url, body); return body })
+    // Response modifiers run in the order they were added. The preload starts every module in one
+    // go, so a microtask adds this one last: it sees what the page gets, without ads and with the
+    // titles other modules changed. It returns nothing, which leaves the response as it is.
+    queueMicrotask(() => xhrModifiers.addResponseModifier((url, text, body) => {
+        if (metadata.observeResponse(url, text, body)) publish()
+    }))
     ipcRenderer.on('bigscreen-command', async (event, request) => {
         try {
             let result
@@ -80,6 +105,8 @@ function start() {
                 if (request.command === 'volume_set') volumeController.setLevel(request.volume_level)
                 else volumeController.setMuted(request.muted)
                 result = {delivery: 'player_called'}
+            } else if (request.command === 'list_results') {
+                result = listResults()
             } else {
                 result = playerControl.execute(document.querySelector('.html5-video-player'), request)
             }
@@ -92,7 +119,9 @@ function start() {
         }
     })
     const timer = setInterval(publish, 1000)
-    window.addEventListener('pagehide', () => { clearInterval(timer); ipcRenderer.send('bigscreen-gone') }, {once: true})
+    // Leaving the search view must be noticed even when it comes back before the next tick.
+    window.addEventListener('hashchange', publish)
+    window.addEventListener('pagehide', () => { clearInterval(timer); window.removeEventListener('hashchange', publish); ipcRenderer.send('bigscreen-gone') }, {once: true})
     publish()
 }
 
