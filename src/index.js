@@ -44,6 +44,7 @@ const ua = require('./ua.js')
 //code
 const youtubeUrl = 'https://www.youtube.com/tv'
 const runningOnSteam = process.env.SteamOS === '1' && process.env.SteamGamepadUI === '1'
+const runningOnBigscreen = (process.env.PLASMA_DEFAULT_SHELL || '').includes('bigscreen') || process.env.PLASMA_PLATFORM === 'mediacenter'
 
 let win;
 let config;
@@ -86,7 +87,7 @@ async function main() {
     }
 
     config = configManager.init({
-        fullscreen: !!runningOnSteam //if running on steam in game mode, override fullscreen to be on by default (note that this was broken from 1.3.0 until 1.3.6 due to config bug)
+        fullscreen: runningOnSteam || runningOnBigscreen
     })
 
     const flagsPath = path.join(userData, 'flags.txt')
@@ -292,13 +293,13 @@ async function main() {
         }
     })
 
-    electron.ipcMain.handle('get-deeplink', () => {
-        return windowDeeplink;
-    })
-
     electron.ipcMain.handle('relaunch-app', () => {
         electron.app.relaunch()
         electron.app.quit()
+    })
+
+    electron.ipcMain.on('get-deeplink', (event) => {
+        event.returnValue = windowDeeplink;
     })
 
     userstyles.setup({ userData, getWindow: () => win })
@@ -324,7 +325,7 @@ async function main() {
 }
 
 async function createWindow() {
-    let forcedFullscreen = argv['fullscreen'] || runningOnSteam;
+    let forcedFullscreen = argv['fullscreen'] || runningOnSteam || runningOnBigscreen;
     let fullscreen = forcedFullscreen || config.fullscreen || false;
     let noWindowDecs = argv['no-window-decorations'] || config.no_window_decorations || false;
 

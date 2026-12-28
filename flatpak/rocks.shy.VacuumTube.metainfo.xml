@@ -28,11 +28,16 @@
     </screenshot>
   </screenshots>
   <releases>
-    <release version="2.1.2" date="2026-11-xx" type="stable">
+    <release version="2.1.3" date="2026-12-xx" type="stable">
       <description>
-        <p>v2.1.2</p>
+        <p>v2.1.3</p>
         <ul>
-          <li>Added Spanish translation</li>
+          <li>Added ability to hide Home guide tab</li>
+          <li>Now automatically launches in fullscreen when using Plasma Bigscreen</li>
+          <li>Fixed hiding Library guide tab not working<li>
+          <li>Fixed Hide Shorts only working in English</li>
+          <li>Updated to Electron 45.7.0</li>
+          <li>Internal reliability improvements</li>
         </ul>
       </description>
     </release>
